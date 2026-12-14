@@ -17,6 +17,7 @@ command -v systemctl >/dev/null 2>&1 || fail "systemd не найден. Пак�
 [[ -f "$UNIT_FILE" ]] || fail "Не найден files/zapret.service."
 [[ -f "$SCRIPT_DIR/zapret-ctl" ]] || fail "Не найден zapret-ctl."
 [[ -f "$SCRIPT_DIR/VERSION.txt" ]] || fail "Не найден VERSION.txt."
+[[ -f "$SCRIPT_DIR/setup-dns.sh" ]] || fail "Не найден setup-dns.sh."
 
 install_deps() {
 	if command -v dnf >/dev/null 2>&1; then
@@ -77,6 +78,7 @@ install -m 0644 "$UNIT_FILE" "$UNIT_TARGET"
 info "Устанавливаю zapret-ctl..."
 install -d -m 0755 /usr/local/bin /usr/local/lib/zapret-youtube
 install -m 0755 "$SCRIPT_DIR/zapret-ctl" /usr/local/bin/zapret-ctl
+install -m 0755 "$SCRIPT_DIR/setup-dns.sh" /usr/local/lib/zapret-youtube/setup-dns.sh
 install -m 0644 "$SCRIPT_DIR/VERSION.txt" /usr/local/lib/zapret-youtube/VERSION
 
 HOSTS=/etc/hosts

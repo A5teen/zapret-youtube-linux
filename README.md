@@ -61,12 +61,16 @@ zapret-ctl logs [-f] [-n 100]
 zapret-ctl test
 zapret-ctl doctor
 sudo zapret-ctl doctor --fix
+zapret-ctl config
+zapret-ctl config --dry-run
 zapret-ctl version
 ```
 
 `zapret-ctl status` показывает службу, `nfqws`, nftables, `/etc/hosts`, DNS, YouTube и VPN.
 
 `zapret-ctl doctor` проверяет конфигурацию. `--fix` удаляет блокирующие записи из `/etc/hosts` с резервной копией, перезапускает `systemd-resolved` и службу. Без `--fix` диагностика ничего не меняет. Изменяющие команды требуют root.
+
+`zapret-ctl config` — интерактивное меню: IPv6, автозапуск, DNS-over-TLS, Discord-домены, очистка `/etc/hosts`, проверка YouTube и просмотр настроек. `--dry-run` можно запускать без root: меню покажет, что было бы изменено, но ничего не применит.
 
 ## Управление
 

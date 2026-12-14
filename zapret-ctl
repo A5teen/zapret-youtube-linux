@@ -10,6 +10,9 @@ HOSTLIST_USER="$ZAPRET_DIR/ipset/zapret-hosts-user.txt"
 HOSTLIST_GV="$ZAPRET_DIR/ipset/zapret-hosts-googlevideo.txt"
 VERSION_FILE="/usr/local/lib/zapret-youtube/VERSION"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+DNS_DROPIN="/etc/systemd/resolved.conf.d/99-zapret-dot.conf"
+RESOLVED_CONF="/etc/systemd/resolved.conf"
+DISCORD_DOMAINS="discord.com discord.gg discordapp.com"
 
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
 	C_RESET=$'\033[0m'
@@ -45,14 +48,17 @@ usage() {
   logs [-f] [-n N]        Показать журнал службы (по умолчанию 100 строк)
   test                    Проверить DNS и доступ к YouTube
   doctor [--fix]          Проверить конфигурацию; --fix исправить типовые проблемы
+  config [--dry-run]      Интерактивное меню конфигурации
   version                 Показать версию
   help                    Показать эту справку
 
 Изменяющие команды требуют root:
   sudo zapret-ctl start
   sudo zapret-ctl doctor --fix
+  sudo zapret-ctl config
 
 Диагностика без --fix ничего не меняет.
+`config --dry-run` можно запускать без root — изменения не применяются.
 EOF
 }
 
@@ -110,6 +116,98 @@ version_value() {
 	else
 		printf 'unknown'
 	fi
+}
+
+dns_script() {
+	local p
+	for p in /usr/local/lib/zapret-youtube/setup-dns.sh "$SCRIPT_DIR/setup-dns.sh"; do
+		if [[ -x "$p" ]]; then
+			printf '%s' "$p"
+			return 0
+		fi
+	done
+	return 1
+}
+
+dns_active() { systemctl is-active --quiet systemd-resolved 2>/dev/null; }
+dns_enabled() { [[ -f "$DNS_DROPIN" ]]; }
+dns_system_enabled() { grep -qE '^DNSOverTLS=yes' "$RESOLVED_CONF" 2>/dev/null; }
+
+dns_state_label() {
+	if ! dns_active; then
+		printf 'недоступен'
+	elif dns_enabled; then
+		printf 'включён'
+	elif dns_system_enabled; then
+		printf 'включён (системный)'
+	else
+		printf 'выключен'
+	fi
+}
+
+ipv6_state_label() {
+	if grep -q '^DISABLE_IPV6=1' "$CONFIG_FILE" 2>/dev/null; then
+		printf 'выключен'
+	else
+		printf 'включён'
+	fi
+}
+
+autostart_state_label() {
+	if service_enabled; then printf 'включён'; else printf 'выключен'; fi
+}
+
+discord_all_present() {
+	local d
+	for d in $DISCORD_DOMAINS; do
+		grep -qx "$d" "$HOSTLIST_USER" 2>/dev/null || return 1
+	done
+	return 0
+}
+
+discord_state_label() {
+	if discord_all_present; then printf 'YouTube + Discord'; else printf 'YouTube'; fi
+}
+
+backup_config() {
+	cp -a "$CONFIG_FILE" "${CONFIG_FILE}.bak-menu-$(date +%Y%m%d-%H%M%S)"
+}
+
+confirm() {
+	local prompt="$1" answer
+	read -r -p "$prompt [y/N] " answer || return 1
+	[[ "$answer" =~ ^[Yy]$ ]]
+}
+
+pause() {
+	if [[ -t 0 && -t 1 ]]; then
+		read -r -p "Нажмите Enter..." _ || true
+	fi
+}
+
+clear_screen() {
+	if [[ -t 1 ]]; then
+		printf '\033c'
+	fi
+}
+
+remove_hosts_blocks() {
+	local dry_run="${1:-0}"
+	if ! hosts_blocking; then
+		skip "Блокирующих записей в /etc/hosts нет"
+		return 0
+	fi
+	if (( dry_run )); then
+		printf '[dry-run] Будут удалены блокирующие записи YouTube из /etc/hosts\n'
+		return 0
+	fi
+	cp -a "$HOSTS_FILE" "/etc/hosts.bak-zapret-$(date +%Y%m%d-%H%M%S)" || return 1
+	sed -i -E '/^[[:space:]]*0\.0\.0\.0[[:space:]]+[^#]*(googlevideo\.com|youtube\.com|youtu\.be|ytimg\.com)/d' "$HOSTS_FILE" || return 1
+	ok "Удалены блокирующие записи YouTube из /etc/hosts (создан бэкап)"
+	if systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+		systemctl restart systemd-resolved >/dev/null 2>&1 || true
+	fi
+	return 0
 }
 
 cmd_status() {
@@ -303,12 +401,7 @@ doctor_fix() {
 	fi
 
 	if hosts_blocking; then
-		cp -a "$HOSTS_FILE" "/etc/hosts.bak-zapret-$(date +%Y%m%d-%H%M%S)" || return 1
-		sed -i -E '/^[[:space:]]*0\.0\.0\.0[[:space:]]+[^#]*(googlevideo\.com|youtube\.com|youtu\.be|ytimg\.com)/d' "$HOSTS_FILE" || return 1
-		ok "Удалены блокирующие записи YouTube из /etc/hosts (создан бэкап)"
-		if systemctl is-active --quiet systemd-resolved 2>/dev/null; then
-			systemctl restart systemd-resolved >/dev/null 2>&1 || true
-		fi
+		remove_hosts_blocks 0 || return 1
 	fi
 
 	if ! service_enabled; then
@@ -466,6 +559,177 @@ cmd_doctor() {
 	fi
 }
 
+print_config_menu() {
+	local dry_run="$1"
+	if (( dry_run )); then
+		printf '=== Конфигурация zapret (DRY-RUN) ===\n\n'
+	else
+		printf '=== Конфигурация zapret ===\n\n'
+	fi
+	printf ' 1) IPv6                  [%s]\n' "$(ipv6_state_label)"
+	printf ' 2) Автозапуск            [%s]\n' "$(autostart_state_label)"
+	printf ' 3) DNS-over-TLS          [%s]\n' "$(dns_state_label)"
+	printf ' 4) Discord-домены        [%s]\n' "$(discord_state_label)"
+	printf ' 5) Очистить /etc/hosts   [действие]\n'
+	printf ' 6) Проверить YouTube     [действие]\n'
+	printf ' 7) Показать настройки\n'
+	printf ' 0) Выход\n\n'
+}
+
+menu_toggle_ipv6() {
+	local dry_run="$1" current new
+	if grep -q '^DISABLE_IPV6=1' "$CONFIG_FILE" 2>/dev/null; then current=1; else current=0; fi
+	if (( current == 1 )); then new=0; else new=1; fi
+	confirm "Переключить IPv6? Сейчас: $([ "$current" -eq 1 ] && printf 'выключен' || printf 'включён'); станет: $([ "$new" -eq 1 ] && printf 'выключен' || printf 'включён')." || return 0
+	if (( dry_run )); then
+		printf '[dry-run] DISABLE_IPV6=%s\n' "$new"
+		return 0
+	fi
+	backup_config || { fail "Не удалось сохранить резервную копию конфига"; return 1; }
+	if grep -q '^DISABLE_IPV6=' "$CONFIG_FILE"; then
+		sed -i "s/^DISABLE_IPV6=.*/DISABLE_IPV6=$new/" "$CONFIG_FILE" || return 1
+	else
+		printf '\nDISABLE_IPV6=%s\n' "$new" >> "$CONFIG_FILE" || return 1
+	fi
+	ok "IPv6: $([ "$new" -eq 1 ] && printf 'выключен' || printf 'включён')"
+	if systemctl restart "$SERVICE"; then
+		ok "Служба $SERVICE перезапущена"
+	else
+		fail "Не удалось перезапустить службу $SERVICE"
+	fi
+}
+
+menu_toggle_autostart() {
+	local dry_run="$1" action label
+	if service_enabled; then action="disable"; label="выключить"; else action="enable"; label="включить"; fi
+	confirm "Переключить автозапуск? Сейчас: $(autostart_state_label); $label." || return 0
+	if (( dry_run )); then
+		printf '[dry-run] systemctl %s %s\n' "$action" "$SERVICE"
+		return 0
+	fi
+	if systemctl "$action" "$SERVICE" >/dev/null 2>&1; then
+		ok "Автозапуск: $([ "$action" = "enable" ] && printf 'включён' || printf 'выключен')"
+	else
+		fail "Не удалось изменить автозапуск"
+	fi
+}
+
+menu_toggle_dns() {
+	local dry_run="$1" script
+	if ! dns_active; then
+		fail "systemd-resolved не активен — DNS-over-TLS недоступен"
+		return 0
+	fi
+	if dns_system_enabled && ! dns_enabled; then
+		warn "DNS-over-TLS задан в $RESOLVED_CONF; меню управляет только drop-in."
+		return 0
+	fi
+	script="$(dns_script)" || { fail "Не найден setup-dns.sh"; return 1; }
+	if dns_enabled; then
+		confirm "Выключить DNS-over-TLS?" || return 0
+		if (( dry_run )); then
+			printf '[dry-run] %s --revert\n' "$script"
+			return 0
+		fi
+		"$script" --revert
+	else
+		confirm "Включить DNS-over-TLS (1.1.1.1/9.9.9.9)?" || return 0
+		if (( dry_run )); then
+			printf '[dry-run] %s\n' "$script"
+			return 0
+		fi
+		"$script"
+	fi
+}
+
+menu_toggle_discord() {
+	local dry_run="$1" d action
+	if discord_all_present; then action="off"; else action="on"; fi
+	if [[ "$action" == "off" ]]; then
+		confirm "Отключить Discord-домены (YouTube останется)?" || return 0
+	else
+		confirm "Включить Discord-домены?" || return 0
+	fi
+	if (( dry_run )); then
+		printf '[dry-run] Discord-домены: %s\n' "$([ "$action" = "on" ] && printf 'включить' || printf 'выключить')"
+		return 0
+	fi
+	cp -a "$HOSTLIST_USER" "${HOSTLIST_USER}.bak-menu-$(date +%Y%m%d-%H%M%S)" || return 1
+	if [[ "$action" == "off" ]]; then
+		for d in $DISCORD_DOMAINS; do
+			sed -i "/^${d//./\\.}$/d" "$HOSTLIST_USER" || return 1
+		done
+	else
+		for d in $DISCORD_DOMAINS; do
+			grep -qx "$d" "$HOSTLIST_USER" 2>/dev/null || printf '%s\n' "$d" >> "$HOSTLIST_USER"
+		done
+	fi
+	ok "Discord-домены: $([ "$action" = "on" ] && printf 'включены' || printf 'выключены')"
+	if systemctl restart "$SERVICE"; then
+		ok "Служба $SERVICE перезапущена"
+	else
+		fail "Не удалось перезапустить службу $SERVICE"
+	fi
+}
+
+menu_clean_hosts() {
+	local dry_run="$1"
+	if ! hosts_blocking; then
+		skip "Блокирующих записей в /etc/hosts нет"
+		return 0
+	fi
+	confirm "Удалить блокирующие записи YouTube из /etc/hosts?" || return 0
+	remove_hosts_blocks "$dry_run"
+}
+
+menu_show_settings() {
+	printf 'Файл: %s\n\n' "$CONFIG_FILE"
+	grep -E '^(DISABLE_IPV6|MODE_FILTER|NFQWS_PORTS_TCP|NFQWS_PORTS_UDP)=' "$CONFIG_FILE" 2>/dev/null || true
+	printf '\nДомены (user):\n'
+	cat "$HOSTLIST_USER" 2>/dev/null || true
+	printf '\nДомены (googlevideo):\n'
+	cat "$HOSTLIST_GV" 2>/dev/null || true
+}
+
+cmd_config() {
+	local dry_run=0 choice
+	while (($#)); do
+		case "$1" in
+			--dry-run)
+				dry_run=1
+				;;
+			*)
+				die "Неизвестный параметр: $1"
+				;;
+		esac
+		shift
+	done
+
+	while true; do
+		clear_screen
+		print_config_menu "$dry_run"
+		if ! read -r -p "Выбор: " choice; then
+			printf '\n'
+			break
+		fi
+		case "$choice" in
+			1) menu_toggle_ipv6 "$dry_run" ;;
+			2) menu_toggle_autostart "$dry_run" ;;
+			3) menu_toggle_dns "$dry_run" ;;
+			4) menu_toggle_discord "$dry_run" ;;
+			5) menu_clean_hosts "$dry_run" ;;
+			6) cmd_test || true ;;
+			7) menu_show_settings ;;
+			0|q|Q) break ;;
+			*)
+				printf 'Неверный выбор\n'
+				sleep 1
+				;;
+		esac
+		pause
+	done
+}
+
 cmd_version() {
 	printf 'zapret-ctl %s\n' "$(version_value)"
 }
@@ -481,6 +745,11 @@ main() {
 		doctor)
 			if [[ " $* " == *" --fix "* ]]; then
 				require_root "doctor --fix"
+			fi
+			;;
+		config)
+			if [[ " $* " != *" --dry-run "* ]]; then
+				require_root "config"
 			fi
 			;;
 	esac
@@ -512,6 +781,9 @@ main() {
 			;;
 		doctor)
 			cmd_doctor "$@"
+			;;
+		config)
+			cmd_config "$@"
 			;;
 		version)
 			cmd_version
