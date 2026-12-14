@@ -1,0 +1,16 @@
+name: Shell syntax
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  bash-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check bash scripts
+        run: |
+          for f in install.sh uninstall.sh setup-dns.sh diagnose.sh; do
+            bash -n "$f"
+          done

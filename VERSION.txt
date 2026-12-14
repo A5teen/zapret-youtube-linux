@@ -1,0 +1,4 @@
+zapret-youtube-linux
+Version: 2026-12-14-r2
+Platform: Linux x86_64 with systemd (tested on Fedora 45)
+Upstream: zapret by bol-van (MIT)
