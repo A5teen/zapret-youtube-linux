@@ -569,7 +569,7 @@ print_config_menu() {
 	printf ' 1) IPv6                  [%s]\n' "$(ipv6_state_label)"
 	printf ' 2) Автозапуск            [%s]\n' "$(autostart_state_label)"
 	printf ' 3) DNS-over-TLS          [%s]\n' "$(dns_state_label)"
-	printf ' 4) Discord-домены        [%s]\n' "$(discord_state_label)"
+	printf ' 4) Домены                [%s]\n' "$(discord_state_label)"
 	printf ' 5) Очистить /etc/hosts   [действие]\n'
 	printf ' 6) Проверить YouTube     [действие]\n'
 	printf ' 7) Показать настройки\n'
