@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2026-12-14-r4
 
 - `zapret-ctl`: определяет VPN-интерфейсы Happ/xray, sing-box, Clash/Mihomo и другие `*vpn*`.
 - `zapret-ctl config`: интерактивное меню — IPv6, автозапуск, DNS-over-TLS, Домены (просмотр, добавление, удаление, Discord), очистка `/etc/hosts`, проверка YouTube, просмотр настроек, стратегия.
