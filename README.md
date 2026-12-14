@@ -73,9 +73,13 @@ zapret-ctl version
 
 `zapret-ctl status` показывает службу, `nfqws`, nftables, `/etc/hosts`, DNS, YouTube и VPN.
 
+![Макет вывода zapret-ctl status](docs/images/zapret-ctl-status.png)
+
 `zapret-ctl doctor` проверяет конфигурацию. `--fix` удаляет блокирующие записи из `/etc/hosts` с резервной копией, перезапускает `systemd-resolved` и службу. Без `--fix` диагностика ничего не меняет. Изменяющие команды требуют root.
 
 `zapret-ctl config` — интерактивное меню: IPv6, автозапуск, DNS-over-TLS, Домены (просмотр, добавление, удаление, Discord), очистка `/etc/hosts`, проверка YouTube, просмотр настроек, выбор стратегии и подбор стратегии через blockcheck. `--dry-run` можно запускать без root: меню покажет, что было бы изменено, но ничего не применит.
+
+![Макет меню zapret-ctl config](docs/images/zapret-ctl-config.png)
 
 Профили стратегий лежат в `/opt/zapret/profiles`, активный — symlink `/opt/zapret/strategy.conf`. Есть `current`, `upstream` и `fake-ttl3`. Сменить можно через `zapret-ctl profile use <name>` или в меню `config` → `8) Стратегия`. После смены служба перезапускается.
 
