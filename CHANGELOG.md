@@ -8,6 +8,8 @@
 - `zapret-ctl profile list|current|show|use`.
 - `install.sh` сохраняет выбранный профиль при обновлении.
 - `install.sh` устанавливает `setup-dns.sh` в `/usr/local/lib/zapret-youtube/`.
+- CI: workflow `shellcheck`, smoke-тест CLI, `SHA256SUMS` в релизе.
+- Документация: `docs/FAQ.md`, `docs/configuration.md`, `docs/troubleshooting.md`, `README.en.md`, issue-шаблоны, `SECURITY.md`, `CONTRIBUTING.md`.
 
 ## 2026-12-14-r3
 

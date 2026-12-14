@@ -78,6 +78,13 @@ zapret-ctl version
 
 Профили стратегий лежат в `/opt/zapret/profiles`, активный — symlink `/opt/zapret/strategy.conf`. Есть `current`, `upstream` и `fake-ttl3`. Сменить можно через `zapret-ctl profile use <name>` или в меню `config` → `8) Стратегия`. После смены служба перезапускается.
 
+## Документация
+
+- [FAQ](docs/FAQ.md)
+- [Конфигурация](docs/configuration.md)
+- [Диагностика](docs/troubleshooting.md)
+- [English README](README.en.md)
+
 ## Управление
 
 Служба добавлена в автозапуск и стартует сама при загрузке.
@@ -174,10 +181,12 @@ grep -Ei 'googlevideo|youtube|ytimg' /etc/hosts
 ├── setup-dns.sh               # опциональный DNS-over-TLS
 ├── diagnose.sh                # обёртка над zapret-ctl doctor
 ├── files/
-│   ├── zapret/                # zapret + готовый конфиг
+│   ├── zapret/                # zapret + готовый конфиг + profiles/
 │   └── zapret.service         # systemd-служба
+├── docs/                      # FAQ, конфигурация, диагностика
 ├── dist/                      # архив для GitHub Releases
 ├── .github/workflows/         # CI и Release
+├── README.en.md
 ├── LICENSE
 ├── NOTICE
 └── README.md

@@ -303,7 +303,7 @@ cmd_profile() {
 }
 
 cmd_status() {
-	local active enabled pids vpns code rc=0 nft_line hosts_line dns_line
+	local active enabled pids vpns code rc=0 dns_line
 
 	active="$(systemctl is-active "$SERVICE" 2>/dev/null || true)"
 	enabled="$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"

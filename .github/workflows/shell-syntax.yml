@@ -14,3 +14,7 @@ jobs:
           for f in install.sh uninstall.sh setup-dns.sh diagnose.sh zapret-ctl; do
             bash -n "$f"
           done
+      - name: CLI smoke test
+        run: |
+          ./zapret-ctl help >/dev/null
+          ./zapret-ctl version

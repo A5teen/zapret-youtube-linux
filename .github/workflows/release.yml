@@ -25,10 +25,12 @@ jobs:
             echo "No release archive found in dist/" >&2
             exit 1
           fi
+          asset_name="$(basename "${asset}")"
+          (cd dist && sha256sum "${asset_name}" > SHA256SUMS)
           if gh release view "$tag" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload "$tag" "$asset" --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release upload "$tag" "$asset" "dist/SHA256SUMS" --repo "${GITHUB_REPOSITORY}" --clobber
           else
-            gh release create "$tag" "$asset" \
+            gh release create "$tag" "$asset" "dist/SHA256SUMS" \
               --repo "${GITHUB_REPOSITORY}" \
               --title "$title" \
               --notes-file CHANGELOG.md
