@@ -101,6 +101,37 @@ sudo zapret-ctl profile use upstream
 
 После смены профиля служба перезапускается. Если профиль не подошёл, вернитесь на `current`.
 
+## Как подобрать стратегию под себя?
+
+Если ни один из готовых профилей не работает:
+
+1. Убедитесь, что VPN выключен.
+2. Запустите:
+
+   ```bash
+   sudo zapret-ctl tune
+   ```
+
+   Команда остановит zapret, запустит `blockcheck.sh` для `www.youtube.com` и `redirector.googlevideo.com`, покажет рабочие стратегии и предложит сохранить выбранную как новый профиль. Это занимает 10–20 минут; интернет на время теста может прерываться.
+
+3. Можно указать свои домены:
+
+   ```bash
+   sudo zapret-ctl tune --domains "www.youtube.com redirector.googlevideo.com"
+   ```
+
+   Или разобрать уже готовый лог blockcheck:
+
+   ```bash
+   sudo zapret-ctl tune --from-log /path/to/blockcheck.log
+   ```
+
+4. После активации проверьте YouTube. Если не работает — вернитесь:
+
+   ```bash
+   sudo zapret-ctl profile use current
+   ```
+
 ## Как удалить?
 
 ```bash

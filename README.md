@@ -67,6 +67,7 @@ zapret-ctl profile list
 zapret-ctl profile current
 zapret-ctl profile show current
 sudo zapret-ctl profile use upstream
+sudo zapret-ctl tune
 zapret-ctl version
 ```
 
@@ -77,6 +78,8 @@ zapret-ctl version
 `zapret-ctl config` — интерактивное меню: IPv6, автозапуск, DNS-over-TLS, Домены (просмотр, добавление, удаление, Discord), очистка `/etc/hosts`, проверка YouTube, просмотр настроек и выбор стратегии. `--dry-run` можно запускать без root: меню покажет, что было бы изменено, но ничего не применит.
 
 Профили стратегий лежат в `/opt/zapret/profiles`, активный — symlink `/opt/zapret/strategy.conf`. Есть `current`, `upstream` и `fake-ttl3`. Сменить можно через `zapret-ctl profile use <name>` или в меню `config` → `8) Стратегия`. После смены служба перезапускается.
+
+`zapret-ctl tune` запускает `blockcheck.sh`, показывает найденные рабочие стратегии и сохраняет выбранную как новый профиль. Это долго (10–20 минут), служба на время останавливается. Можно указать домены через `--domains` или разобрать готовый лог через `--from-log`.
 
 ## Документация
 

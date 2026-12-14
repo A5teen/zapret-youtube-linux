@@ -131,6 +131,41 @@ sudo zapret-ctl profile use my
 sudo zapret-ctl profile use current
 ```
 
+## Подбор стратегии
+
+```bash
+sudo zapret-ctl tune
+```
+
+Команда:
+
+1. останавливает zapret;
+2. запускает `blockcheck.sh` (BATCH-режим) для доменов `www.youtube.com` и `redirector.googlevideo.com`;
+3. показывает найденные `nfqws`-стратегии для TLS;
+4. предлагает выбрать одну и имя профиля;
+5. сохраняет профиль в `/opt/zapret/profiles/`;
+6. по желанию активирует его и запускает службу.
+
+Занимает 10–20 минут. На время теста служба остановлена; `tune` пытается вернуть её в исходное состояние при выходе.
+
+Свои домены:
+
+```bash
+sudo zapret-ctl tune --domains "www.youtube.com redirector.googlevideo.com"
+```
+
+Разбор уже готового лога blockcheck:
+
+```bash
+sudo zapret-ctl tune --from-log /tmp/zapret-tune-...log
+```
+
+После подбора проверьте `zapret-ctl status` и откройте YouTube. Если новый профиль не подошёл:
+
+```bash
+sudo zapret-ctl profile use current
+```
+
 ## DNS-over-TLS
 
 Настройка через `setup-dns.sh`:
