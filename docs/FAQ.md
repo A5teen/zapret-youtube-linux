@@ -112,6 +112,8 @@ sudo zapret-ctl profile use upstream
    sudo zapret-ctl tune
    ```
 
+   Или из меню: `sudo zapret-ctl config` → `9) Подобрать стратегию`.
+
    Команда остановит zapret, запустит `blockcheck.sh` для `www.youtube.com` и `redirector.googlevideo.com`, покажет рабочие стратегии и предложит сохранить выбранную как новый профиль. Это занимает 10–20 минут; интернет на время теста может прерываться.
 
 3. Можно указать свои домены:

@@ -830,6 +830,7 @@ print_config_menu() {
 	printf ' 6) Проверить YouTube     [действие]\n'
 	printf ' 7) Показать настройки\n'
 	printf ' 8) Стратегия             [%s]\n' "$(profile_current)"
+	printf ' 9) Подобрать стратегию   [blockcheck]\n'
 	printf ' 0) Выход\n\n'
 }
 
@@ -1133,6 +1134,16 @@ cmd_config() {
 			6) cmd_test || true ;;
 			7) menu_show_settings ;;
 			8) menu_profiles "$dry_run"; continue ;;
+			9)
+				if (( dry_run )); then
+					printf '[dry-run] Подбор стратегии (blockcheck) не выполняется.\n'
+				else
+					cmd_tune
+					tune_cleanup
+					TUNE_WAS_ACTIVE=0
+					trap - EXIT INT TERM
+				fi
+				;;
 			0|q|Q) break ;;
 			*)
 				printf 'Неверный выбор\n'

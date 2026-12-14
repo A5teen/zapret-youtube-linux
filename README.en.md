@@ -43,7 +43,7 @@ sudo zapret-ctl profile use upstream
 sudo zapret-ctl tune
 ```
 
-`zapret-ctl config` is an interactive menu for IPv6, autostart, DNS-over-TLS, domains, `/etc/hosts` cleanup, YouTube test, settings and strategy profiles. `--dry-run` can be run without root and changes nothing.
+`zapret-ctl config` is an interactive menu for IPv6, autostart, DNS-over-TLS, domains, `/etc/hosts` cleanup, YouTube test, settings, strategy profiles and strategy tuning via blockcheck. `--dry-run` can be run without root and changes nothing.
 
 Profiles live in `/opt/zapret/profiles`; the active one is the symlink `/opt/zapret/strategy.conf`. Available profiles: `current`, `upstream`, `fake-ttl3`. Run `sudo zapret-ctl tune` to run blockcheck, pick a working strategy and save it as a new profile (takes 10–20 minutes, service is stopped during the test).
 
