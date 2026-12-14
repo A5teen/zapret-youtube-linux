@@ -17,6 +17,7 @@ PROFILES_DIR="$ZAPRET_DIR/profiles"
 STRATEGY_LINK="$ZAPRET_DIR/strategy.conf"
 TUNE_DEFAULT_DOMAINS="www.youtube.com redirector.googlevideo.com"
 TUNE_WAS_ACTIVE=0
+TUNE_INTERRUPTED=0
 
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
 	C_RESET=$'\033[0m'
@@ -55,7 +56,7 @@ usage() {
   config [--dry-run]      Интерактивное меню конфигурации
   profile list|current|show <name>|use <name>
                           Профили стратегий
-  tune [--domains "d1 d2"] [--from-log FILE]
+  tune [--domains "d1 d2"] [--from-log FILE] [--full]
                           Подобрать стратегию через blockcheck
   version                 Показать версию
   help                    Показать эту справку
@@ -313,18 +314,16 @@ tune_cleanup() {
 }
 
 tune_abort() {
-	tune_cleanup
-	exit 130
+	TUNE_INTERRUPTED=1
 }
 
 tune_extract_strategies() {
-	local log="$1"
+	local log="$1" common summary
 	if grep -q '^\* COMMON' "$log" 2>/dev/null; then
-		local common
 		common="$(awk '
 			/^\* COMMON/ { in_common=1; next }
 			in_common && /^\* / { in_common=0 }
-			in_common && /curl_test_https_tls(12|13)/ && / : nfqws / {
+			in_common && /curl_test_https_tls(12|13)/ && / : nfqws / && !/ not working/ && !/working without bypass/ {
 			line=$0
 			sub(/^.* : nfqws /, "", line)
 			sub(/[[:space:]]+$/, "", line)
@@ -337,15 +336,29 @@ tune_extract_strategies() {
 		fi
 		printf 'Общих стратегий не найдено, показываю успешные для отдельных доменов.\n' >&2
 	fi
-	awk '
+	summary="$(awk '
 		/^\* SUMMARY/ { in_summary=1; next }
 		/^\* COMMON/ { in_summary=0 }
-		in_summary && /curl_test_https_tls(12|13)/ && / : nfqws / {
+		in_summary && /curl_test_https_tls(12|13)/ && / : nfqws / && !/ not working/ && !/working without bypass/ {
 			line=$0
 			sub(/^.* : nfqws /, "", line)
 			sub(/[[:space:]]+$/, "", line)
 			print line
 		}
+	' "$log" | awk 'NF && !seen[$0]++')"
+	if [[ -n "$summary" ]]; then
+		printf '%s\n' "$summary"
+		return 0
+	fi
+	printf 'SUMMARY не найден; разбираю частичный лог.\n' >&2
+	awk '
+		prev ~ /^- curl_test_https_tls(12|13) ipv4/ && /^!!!!! AVAILABLE/ {
+			line=prev
+			sub(/^.* : nfqws /, "", line)
+			sub(/[[:space:]]+$/, "", line)
+			print line
+		}
+		{ prev=$0 }
 	' "$log" | awk 'NF && !seen[$0]++'
 }
 
@@ -379,7 +392,7 @@ tune_make_profile() {
 }
 
 cmd_tune() {
-	local domains="$TUNE_DEFAULT_DOMAINS" from_log="" log="" blockcheck="/opt/zapret/blockcheck.sh"
+	local domains="$TUNE_DEFAULT_DOMAINS" from_log="" log="" blockcheck="/opt/zapret/blockcheck.sh" full=0
 	while (($#)); do
 		case "$1" in
 			--domains)
@@ -392,6 +405,9 @@ cmd_tune() {
 				[[ $# -gt 0 ]] || die "Не указан путь для --from-log"
 				from_log="$1"
 				;;
+			--full)
+				full=1
+				;;
 			*)
 				die "Неизвестный параметр: $1"
 				;;
@@ -400,22 +416,56 @@ cmd_tune() {
 	done
 	[[ -n "$domains" ]] || die "Список доменов пуст"
 
+	local scanlevel="quick" mode_label="quick" mode_hint="до первой рабочей стратегии, может занять десятки минут"
+	if (( full )); then
+		scanlevel="standard"
+		mode_label="standard"
+		mode_hint="полный перебор, может занять часы"
+	fi
+
 	if [[ -n "$from_log" ]]; then
 		[[ -r "$from_log" ]] || die "Лог не найден: $from_log"
 		log="$from_log"
 	else
-		confirm "Будет остановлен zapret и запущен blockcheck (10–20 минут). Продолжить?" || return 0
+		confirm "Будет остановлен zapret и запущен blockcheck ($mode_label: $mode_hint). Продолжить?" || return 0
 		[[ -x "$blockcheck" ]] || die "Не найден $blockcheck"
 		TUNE_WAS_ACTIVE=0
 		if service_active; then TUNE_WAS_ACTIVE=1; fi
+		TUNE_INTERRUPTED=0
 		trap tune_cleanup EXIT
 		trap tune_abort INT TERM
 		systemctl stop "$SERVICE" >/dev/null 2>&1 || true
 		log="/tmp/zapret-tune-$(date +%Y%m%d-%H%M%S).log"
 		printf 'Домены: %s\n' "$domains"
-		printf 'Запускаю blockcheck. Лог: %s\n' "$log"
-		if ! env BATCH=1 DOMAINS="$domains" IPVS=4 ENABLE_HTTP=0 ENABLE_HTTPS_TLS12=1 ENABLE_HTTPS_TLS13=1 ENABLE_HTTP3=0 REPEATS=1 "$blockcheck" >"$log" 2>&1; then
+		printf 'Режим: %s. Лог: %s\n' "$mode_label" "$log"
+		printf 'Ctrl-C — остановить и разобрать уже найденное.\n'
+		local progress_pid="" blockcheck_rc=0
+		if [[ -t 1 ]]; then
+			(
+				while sleep 15; do
+					if [[ -s "$log" ]]; then
+						line="$(tail -n 5 "$log" | sed '/^[[:space:]]*$/d' | tail -n 1)"
+						[[ -n "$line" ]] && printf '[tune] %s\n' "$line"
+					fi
+				done
+			) &
+			progress_pid=$!
+		fi
+		env BATCH=1 SCANLEVEL="$scanlevel" DOMAINS="$domains" IPVS=4 ENABLE_HTTP=0 ENABLE_HTTPS_TLS12=1 ENABLE_HTTPS_TLS13=1 ENABLE_HTTP3=0 REPEATS=1 "$blockcheck" >"$log" 2>&1
+		blockcheck_rc=$?
+		if [[ -n "$progress_pid" ]]; then
+			kill "$progress_pid" 2>/dev/null || true
+			wait "$progress_pid" 2>/dev/null || true
+		fi
+		trap - INT TERM
+		if (( TUNE_INTERRUPTED )); then
+			printf '\nblockcheck прерван; разбираю уже найденные стратегии.\n'
+		elif (( blockcheck_rc != 0 )); then
 			warn "blockcheck завершился с ошибкой; смотрите лог"
+		fi
+		if (( TUNE_WAS_ACTIVE )); then
+			systemctl start "$SERVICE" >/dev/null 2>&1 || true
+			printf 'Служба запущена обратно.\n'
 		fi
 	fi
 
