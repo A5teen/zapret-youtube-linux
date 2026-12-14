@@ -49,6 +49,12 @@ fi
 # Stop an old service before replacing /opt/zapret and the unit file.
 systemctl stop "$SERVICE_NAME" >/dev/null 2>&1 || true
 
+previous_profile=""
+if [[ -L "$INSTALL_DIR/strategy.conf" ]]; then
+	previous_profile="$(basename "$(readlink "$INSTALL_DIR/strategy.conf")")"
+	previous_profile="${previous_profile%.conf}"
+fi
+
 if [[ -e "$INSTALL_DIR" ]]; then
 	backup="${INSTALL_DIR}.bak-$(date +%Y%m%d-%H%M%S)"
 	info "Сохраняю существующий $INSTALL_DIR в $backup"
@@ -61,6 +67,13 @@ cp -a "$SRC_DIR" "$INSTALL_DIR"
 chown -R root:root "$INSTALL_DIR"
 chmod +x "$INSTALL_DIR/init.d/sysv/zapret" 2>/dev/null || true
 chmod +x "$INSTALL_DIR"/binaries/my/* 2>/dev/null || true
+
+if [[ -n "$previous_profile" && -f "$INSTALL_DIR/profiles/${previous_profile}.conf" ]]; then
+	ln -sfn "profiles/${previous_profile}.conf" "$INSTALL_DIR/strategy.conf"
+	info "Активный профиль стратегии сохранён: $previous_profile"
+elif [[ ! -e "$INSTALL_DIR/strategy.conf" ]]; then
+	ln -sfn profiles/current.conf "$INSTALL_DIR/strategy.conf"
+fi
 
 if ! "$INSTALL_DIR/binaries/my/nfqws" --version >/dev/null 2>&1; then
 	fail "Бинарник nfqws не запускается на этой системе. Пакет собран для Linux x86_64 (проверен на Fedora 45). Попробуйте пересобрать: sudo $INSTALL_DIR/install_bin.sh, затем заново запустите install.sh."

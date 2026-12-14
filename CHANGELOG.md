@@ -3,7 +3,10 @@
 ## Unreleased
 
 - `zapret-ctl`: определяет VPN-интерфейсы Happ/xray, sing-box, Clash/Mihomo и другие `*vpn*`.
-- `zapret-ctl config`: интерактивное меню — IPv6, автозапуск, DNS-over-TLS, Домены (просмотр, добавление, удаление, Discord), очистка `/etc/hosts`, проверка YouTube, просмотр настроек.
+- `zapret-ctl config`: интерактивное меню — IPv6, автозапуск, DNS-over-TLS, Домены (просмотр, добавление, удаление, Discord), очистка `/etc/hosts`, проверка YouTube, просмотр настроек, стратегия.
+- Профили стратегий: `current`, `upstream`, `fake-ttl3`; активный профиль — symlink `/opt/zapret/strategy.conf`.
+- `zapret-ctl profile list|current|show|use`.
+- `install.sh` сохраняет выбранный профиль при обновлении.
 - `install.sh` устанавливает `setup-dns.sh` в `/usr/local/lib/zapret-youtube/`.
 
 ## 2026-12-14-r3

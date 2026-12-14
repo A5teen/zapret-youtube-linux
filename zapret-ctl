@@ -13,6 +13,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 DNS_DROPIN="/etc/systemd/resolved.conf.d/99-zapret-dot.conf"
 RESOLVED_CONF="/etc/systemd/resolved.conf"
 DISCORD_DOMAINS="discord.com discord.gg discordapp.com"
+PROFILES_DIR="$ZAPRET_DIR/profiles"
+STRATEGY_LINK="$ZAPRET_DIR/strategy.conf"
 
 if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
 	C_RESET=$'\033[0m'
@@ -49,6 +51,8 @@ usage() {
   test                    Проверить DNS и доступ к YouTube
   doctor [--fix]          Проверить конфигурацию; --fix исправить типовые проблемы
   config [--dry-run]      Интерактивное меню конфигурации
+  profile list|current|show <name>|use <name>
+                          Профили стратегий
   version                 Показать версию
   help                    Показать эту справку
 
@@ -223,6 +227,81 @@ remove_hosts_blocks() {
 	return 0
 }
 
+profile_current() {
+	local target
+	if [[ -L "$STRATEGY_LINK" ]]; then
+		target="$(readlink "$STRATEGY_LINK")"
+		target="${target##*/}"
+		target="${target%.conf}"
+		printf '%s' "$target"
+	elif [[ -f "$STRATEGY_LINK" ]]; then
+		printf 'custom'
+	else
+		printf 'unknown'
+	fi
+}
+
+profile_apply() {
+	local name="$1" dry_run="${2:-0}" file
+	[[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || { fail "Некорректное имя профиля: $name"; return 1; }
+	file="$PROFILES_DIR/$name.conf"
+	[[ -f "$file" ]] || { fail "Профиль не найден: $name"; return 1; }
+	if (( dry_run )); then
+		printf '[dry-run] Профиль стратегии: %s\n' "$name"
+		return 0
+	fi
+	ln -sfn "profiles/$name.conf" "$STRATEGY_LINK" || return 1
+	ok "Профиль стратегии: $name"
+	if systemctl restart "$SERVICE"; then
+		ok "Служба $SERVICE перезапущена"
+	else
+		fail "Не удалось перезапустить службу $SERVICE"
+	fi
+}
+
+cmd_profile() {
+	local sub="${1:-}"
+	shift || true
+	case "$sub" in
+		list)
+			local f name current
+			current="$(profile_current)"
+			if [[ ! -d "$PROFILES_DIR" ]]; then
+				fail "Каталог профилей не найден: $PROFILES_DIR"
+				return 1
+			fi
+			for f in "$PROFILES_DIR"/*.conf; do
+				[[ -e "$f" ]] || continue
+				name="$(basename "$f" .conf)"
+				if [[ "$name" == "$current" ]]; then
+					printf '* %s\n' "$name"
+				else
+					printf '  %s\n' "$name"
+				fi
+			done
+			;;
+		current)
+			printf 'Активный профиль: %s\n' "$(profile_current)"
+			;;
+		show)
+			local name="${1:-}" file
+			[[ -n "$name" ]] || die "Укажите имя профиля: zapret-ctl profile show <name>"
+			file="$PROFILES_DIR/$name.conf"
+			[[ -f "$file" ]] || { fail "Профиль не найден: $name"; return 1; }
+			cat "$file"
+			;;
+		use)
+			local name="${1:-}"
+			[[ -n "$name" ]] || die "Укажите имя профиля: zapret-ctl profile use <name>"
+			profile_apply "$name" 0
+			;;
+		*)
+			printf 'Использование: zapret-ctl profile {list|current|show <name>|use <name>}\n' >&2
+			return 2
+			;;
+	esac
+}
+
 cmd_status() {
 	local active enabled pids vpns code rc=0 nft_line hosts_line dns_line
 
@@ -249,6 +328,8 @@ cmd_status() {
 	else
 		printf 'nfqws:       %sне найден%s\n' "$C_RED" "$C_RESET"
 	fi
+
+	printf 'Стратегия:   %s\n' "$(profile_current)"
 
 	if command -v nft >/dev/null 2>&1; then
 		if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
@@ -524,10 +605,10 @@ cmd_doctor() {
 		fails=$((fails + 1))
 	fi
 
-	if grep -q 'zapret-hosts-googlevideo.txt' "$CONFIG_FILE" 2>/dev/null; then
-		ok "Отдельное правило для googlevideo подключено"
+	if [[ -e "$STRATEGY_LINK" ]]; then
+		ok "Профиль стратегии: $(profile_current)"
 	else
-		fail "В $CONFIG_FILE нет правила для googlevideo"
+		fail "Не найден активный профиль стратегии: $STRATEGY_LINK"
 		fails=$((fails + 1))
 	fi
 
@@ -586,6 +667,7 @@ print_config_menu() {
 	printf ' 5) Очистить /etc/hosts   [действие]\n'
 	printf ' 6) Проверить YouTube     [действие]\n'
 	printf ' 7) Показать настройки\n'
+	printf ' 8) Стратегия             [%s]\n' "$(profile_current)"
 	printf ' 0) Выход\n\n'
 }
 
@@ -802,12 +884,61 @@ menu_clean_hosts() {
 }
 
 menu_show_settings() {
-	printf 'Файл: %s\n\n' "$CONFIG_FILE"
+	printf 'Файл: %s\n' "$CONFIG_FILE"
+	printf 'Профиль: %s\n\n' "$(profile_current)"
 	grep -E '^(DISABLE_IPV6|MODE_FILTER|NFQWS_PORTS_TCP|NFQWS_PORTS_UDP)=' "$CONFIG_FILE" 2>/dev/null || true
 	printf '\nДомены (user):\n'
 	cat "$HOSTLIST_USER" 2>/dev/null || true
 	printf '\nДомены (googlevideo):\n'
 	cat "$HOSTLIST_GV" 2>/dev/null || true
+}
+
+menu_profiles() {
+	local dry_run="$1" choice name i
+	local -a names=()
+	while true; do
+		clear_screen
+		printf '=== Стратегия ===\n\n'
+		names=()
+		for f in "$PROFILES_DIR"/*.conf; do
+			[[ -e "$f" ]] || continue
+			names+=("$(basename "$f" .conf)")
+		done
+		if ((${#names[@]} == 0)); then
+			printf 'Профили не найдены\n\n'
+		else
+			for i in "${!names[@]}"; do
+				if [[ "${names[$i]}" == "$(profile_current)" ]]; then
+					printf ' %d) %s (активен)\n' "$((i + 1))" "${names[$i]}"
+				else
+					printf ' %d) %s\n' "$((i + 1))" "${names[$i]}"
+				fi
+			done
+			printf '\n'
+		fi
+		printf ' 0) Назад\n\n'
+		if ! read -r -p "Выбор: " choice; then
+			printf '\n'
+			break
+		fi
+		if [[ "$choice" == "0" || "$choice" == "q" || "$choice" == "Q" ]]; then
+			break
+		fi
+		if [[ "$choice" =~ ^[0-9]+$ ]] && (( choice >= 1 && choice <= ${#names[@]} )); then
+			name="${names[$((choice - 1))]}"
+			if (( dry_run )); then
+				printf '[dry-run] Профиль стратегии: %s\n' "$name"
+			else
+				if confirm "Применить профиль $name и перезапустить службу?"; then
+					profile_apply "$name" 0
+				fi
+			fi
+		else
+			printf 'Неверный выбор\n'
+			sleep 1
+		fi
+		pause
+	done
 }
 
 cmd_config() {
@@ -839,6 +970,7 @@ cmd_config() {
 			5) menu_clean_hosts "$dry_run" ;;
 			6) cmd_test || true ;;
 			7) menu_show_settings ;;
+			8) menu_profiles "$dry_run"; continue ;;
 			0|q|Q) break ;;
 			*)
 				printf 'Неверный выбор\n'
@@ -869,6 +1001,11 @@ main() {
 		config)
 			if [[ " $* " != *" --dry-run "* ]]; then
 				require_root "config"
+			fi
+			;;
+		profile)
+			if [[ "${1:-}" == "use" ]]; then
+				require_root "profile use ${2:-}"
 			fi
 			;;
 	esac
@@ -903,6 +1040,9 @@ main() {
 			;;
 		config)
 			cmd_config "$@"
+			;;
+		profile)
+			cmd_profile "$@"
 			;;
 		version)
 			cmd_version
