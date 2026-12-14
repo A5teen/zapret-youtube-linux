@@ -169,6 +169,19 @@ discord_state_label() {
 	if discord_all_present; then printf 'YouTube + Discord'; else printf 'YouTube'; fi
 }
 
+domains_state_label() {
+	local n
+	n="$(grep -cvE '^[[:space:]]*$' "$HOSTLIST_USER" 2>/dev/null || true)"
+	printf '%s доменов' "${n:-0}"
+}
+
+is_youtube_core_domain() {
+	case "$1" in
+		youtube.com|youtu.be|googlevideo.com|ytimg.com|ggph.com) return 0 ;;
+		*) return 1 ;;
+	esac
+}
+
 backup_config() {
 	cp -a "$CONFIG_FILE" "${CONFIG_FILE}.bak-menu-$(date +%Y%m%d-%H%M%S)"
 }
@@ -569,7 +582,7 @@ print_config_menu() {
 	printf ' 1) IPv6                  [%s]\n' "$(ipv6_state_label)"
 	printf ' 2) Автозапуск            [%s]\n' "$(autostart_state_label)"
 	printf ' 3) DNS-over-TLS          [%s]\n' "$(dns_state_label)"
-	printf ' 4) Домены                [%s]\n' "$(discord_state_label)"
+	printf ' 4) Домены                [%s]\n' "$(domains_state_label)"
 	printf ' 5) Очистить /etc/hosts   [действие]\n'
 	printf ' 6) Проверить YouTube     [действие]\n'
 	printf ' 7) Показать настройки\n'
@@ -672,6 +685,112 @@ menu_toggle_discord() {
 	fi
 }
 
+normalize_domain() {
+	printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+}
+
+menu_show_domains() {
+	printf 'Файл: %s\n\n' "$HOSTLIST_USER"
+	if [[ -s "$HOSTLIST_USER" ]]; then
+		cat -n "$HOSTLIST_USER"
+	else
+		printf '(пусто)\n'
+	fi
+	printf '\nСпециальный список googlevideo:\n'
+	if [[ -s "$HOSTLIST_GV" ]]; then
+		cat -n "$HOSTLIST_GV"
+	else
+		printf '(пусто)\n'
+	fi
+}
+
+menu_add_domain() {
+	local dry_run="$1" domain
+	read -r -p "Домен (например example.com): " domain || return 0
+	domain="$(normalize_domain "$domain")"
+	if [[ -z "$domain" ]] || ! [[ "$domain" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]] || [[ "$domain" != *.* ]]; then
+		fail "Некорректный домен: $domain"
+		return 1
+	fi
+	if grep -qx "$domain" "$HOSTLIST_USER" 2>/dev/null; then
+		warn "Домен уже есть в списке: $domain"
+		return 0
+	fi
+	if (( dry_run )); then
+		printf '[dry-run] Добавить домен: %s\n' "$domain"
+		return 0
+	fi
+	cp -a "$HOSTLIST_USER" "${HOSTLIST_USER}.bak-menu-$(date +%Y%m%d-%H%M%S)" || return 1
+	printf '%s\n' "$domain" >> "$HOSTLIST_USER" || return 1
+	ok "Домен добавлен: $domain"
+	if systemctl restart "$SERVICE"; then
+		ok "Служба $SERVICE перезапущена"
+	else
+		fail "Не удалось перезапустить службу $SERVICE"
+	fi
+}
+
+menu_remove_domain() {
+	local dry_run="$1" domain
+	read -r -p "Какой домен удалить: " domain || return 0
+	domain="$(normalize_domain "$domain")"
+	if [[ -z "$domain" ]]; then
+		fail "Пустой домен"
+		return 1
+	fi
+	if ! grep -qx "$domain" "$HOSTLIST_USER" 2>/dev/null; then
+		fail "Домена нет в списке: $domain"
+		return 1
+	fi
+	if is_youtube_core_domain "$domain"; then
+		warn "Это базовый домен YouTube — его удаление может сломать YouTube."
+		confirm "Удалить всё равно?" || return 0
+	else
+		confirm "Удалить домен $domain?" || return 0
+	fi
+	if (( dry_run )); then
+		printf '[dry-run] Удалить домен: %s\n' "$domain"
+		return 0
+	fi
+	cp -a "$HOSTLIST_USER" "${HOSTLIST_USER}.bak-menu-$(date +%Y%m%d-%H%M%S)" || return 1
+	sed -i "/^${domain//./\\.}$/d" "$HOSTLIST_USER" || return 1
+	ok "Домен удалён: $domain"
+	if systemctl restart "$SERVICE"; then
+		ok "Служба $SERVICE перезапущена"
+	else
+		fail "Не удалось перезапустить службу $SERVICE"
+	fi
+}
+
+menu_domains() {
+	local dry_run="$1" choice
+	while true; do
+		clear_screen
+		printf '=== Домены ===\n\n'
+		printf ' 1) Показать домены\n'
+		printf ' 2) Discord (вкл/выкл)  [%s]\n' "$(discord_state_label)"
+		printf ' 3) Добавить домен\n'
+		printf ' 4) Удалить домен\n'
+		printf ' 0) Назад\n\n'
+		if ! read -r -p "Выбор: " choice; then
+			printf '\n'
+			break
+		fi
+		case "$choice" in
+			1) menu_show_domains ;;
+			2) menu_toggle_discord "$dry_run" ;;
+			3) menu_add_domain "$dry_run" ;;
+			4) menu_remove_domain "$dry_run" ;;
+			0|q|Q) break ;;
+			*)
+				printf 'Неверный выбор\n'
+				sleep 1
+				;;
+		esac
+		pause
+	done
+}
+
 menu_clean_hosts() {
 	local dry_run="$1"
 	if ! hosts_blocking; then
@@ -716,7 +835,7 @@ cmd_config() {
 			1) menu_toggle_ipv6 "$dry_run" ;;
 			2) menu_toggle_autostart "$dry_run" ;;
 			3) menu_toggle_dns "$dry_run" ;;
-			4) menu_toggle_discord "$dry_run" ;;
+			4) menu_domains "$dry_run"; continue ;;
 			5) menu_clean_hosts "$dry_run" ;;
 			6) cmd_test || true ;;
 			7) menu_show_settings ;;
