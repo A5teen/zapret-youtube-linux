@@ -1,0 +1,530 @@
+#!/usr/bin/env bash
+# zapret-ctl — управление и диагностика zapret-youtube-linux
+set -u
+
+SERVICE="zapret.service"
+ZAPRET_DIR="/opt/zapret"
+CONFIG_FILE="$ZAPRET_DIR/config"
+HOSTS_FILE="/etc/hosts"
+HOSTLIST_USER="$ZAPRET_DIR/ipset/zapret-hosts-user.txt"
+HOSTLIST_GV="$ZAPRET_DIR/ipset/zapret-hosts-googlevideo.txt"
+VERSION_FILE="/usr/local/lib/zapret-youtube/VERSION"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+	C_RESET=$'\033[0m'
+	C_GREEN=$'\033[32m'
+	C_RED=$'\033[31m'
+	C_YELLOW=$'\033[33m'
+	C_DIM=$'\033[2m'
+else
+	C_RESET=""
+	C_GREEN=""
+	C_RED=""
+	C_YELLOW=""
+	C_DIM=""
+fi
+
+ok() { printf '%s[ OK ]%s %s\n' "$C_GREEN" "$C_RESET" "$*"; }
+warn() { printf '%s[WARN]%s %s\n' "$C_YELLOW" "$C_RESET" "$*"; }
+fail() { printf '%s[FAIL]%s %s\n' "$C_RED" "$C_RESET" "$*"; }
+skip() { printf '%s[SKIP]%s %s\n' "$C_DIM" "$C_RESET" "$*"; }
+die() { printf 'Ошибка: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+	cat <<'EOF'
+Использование: zapret-ctl <команда> [параметры]
+
+Команды:
+  status                  Показать состояние zapret
+  start                   Запустить службу
+  stop                    Остановить службу
+  restart                 Перезапустить службу
+  enable                  Включить автозапуск
+  disable                 Выключить автозапуск
+  logs [-f] [-n N]        Показать журнал службы (по умолчанию 100 строк)
+  test                    Проверить DNS и доступ к YouTube
+  doctor [--fix]          Проверить конфигурацию; --fix исправить типовые проблемы
+  version                 Показать версию
+  help                    Показать эту справку
+
+Изменяющие команды требуют root:
+  sudo zapret-ctl start
+  sudo zapret-ctl doctor --fix
+
+Диагностика без --fix ничего не меняет.
+EOF
+}
+
+require_root() {
+	if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+		printf 'Нужны права root. Запустите: sudo %s %s\n' "${0##*/}" "$*" >&2
+		exit 1
+	fi
+}
+
+service_active() { systemctl is-active --quiet "$SERVICE" 2>/dev/null; }
+service_enabled() { systemctl is-enabled --quiet "$SERVICE" 2>/dev/null; }
+
+nfqws_pids() {
+	pgrep -f '/opt/zapret/nfq/nfqws( |$)' 2>/dev/null || true
+}
+
+nft_table_present() { nft list table inet zapret >/dev/null 2>&1; }
+nft_table_stale() { nft list table inet zapret2 >/dev/null 2>&1; }
+
+hosts_blocking() {
+	grep -Eq '^[[:space:]]*0\.0\.0\.0[[:space:]]+[^#]*(googlevideo\.com|youtube\.com|youtu\.be|ytimg\.com)' "$HOSTS_FILE" 2>/dev/null
+}
+
+resolve_ok() {
+	getent ahosts "$1" >/dev/null 2>&1
+}
+
+vpn_interfaces() {
+	ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | grep -E '^(tun|tap|wg|tailscale|utun|ppp)' || true
+}
+
+conflict_processes() {
+	local p
+	for p in ciadpi winws nfqws2; do
+		if pgrep -x "$p" >/dev/null 2>&1; then
+			printf '%s\n' "$p"
+		fi
+	done
+}
+
+http_code() {
+	if ! command -v curl >/dev/null 2>&1; then
+		printf '000'
+		return 0
+	fi
+	curl -4 -s -o /dev/null -w '%{http_code}' --max-time 8 https://www.youtube.com/ 2>/dev/null || true
+}
+
+version_value() {
+	local f="$VERSION_FILE"
+	[[ -r "$f" ]] || f="$SCRIPT_DIR/VERSION.txt"
+	if [[ -r "$f" ]]; then
+		sed -n 's/^Version:[[:space:]]*//p' "$f" | head -n1
+	else
+		printf 'unknown'
+	fi
+}
+
+cmd_status() {
+	local active enabled pids vpns code rc=0 nft_line hosts_line dns_line
+
+	active="$(systemctl is-active "$SERVICE" 2>/dev/null || true)"
+	enabled="$(systemctl is-enabled "$SERVICE" 2>/dev/null || true)"
+	pids="$(nfqws_pids | tr '\n' ' ' | sed 's/ $//')"
+	vpns="$(vpn_interfaces | tr '\n' ' ' | sed 's/ $//')"
+
+	if [[ "$active" == "active" ]]; then
+		printf 'Сервис:      %s%s%s\n' "$C_GREEN" "$active" "$C_RESET"
+	else
+		printf 'Сервис:      %s%s%s\n' "$C_RED" "${active:-unknown}" "$C_RESET"
+		rc=3
+	fi
+
+	if [[ "$enabled" == "enabled" ]]; then
+		printf 'Автозапуск:  %s%s%s\n' "$C_GREEN" "$enabled" "$C_RESET"
+	else
+		printf 'Автозапуск:  %s%s%s\n' "$C_YELLOW" "${enabled:-unknown}" "$C_RESET"
+	fi
+
+	if [[ -n "$pids" ]]; then
+		printf 'nfqws:       %sработает (pid: %s)%s\n' "$C_GREEN" "$pids" "$C_RESET"
+	else
+		printf 'nfqws:       %sне найден%s\n' "$C_RED" "$C_RESET"
+	fi
+
+	if command -v nft >/dev/null 2>&1; then
+		if [[ ${EUID:-$(id -u)} -eq 0 ]]; then
+			if nft_table_present; then
+				printf 'nftables:    %sтаблица inet zapret есть%s\n' "$C_GREEN" "$C_RESET"
+			else
+				printf 'nftables:    %sтаблицы inet zapret нет%s\n' "$C_RED" "$C_RESET"
+			fi
+		else
+			printf 'nftables:    %sне проверено (нужен root)%s\n' "$C_DIM" "$C_RESET"
+		fi
+	else
+		printf 'nftables:    %snft не установлен%s\n' "$C_YELLOW" "$C_RESET"
+	fi
+
+	if hosts_blocking; then
+		printf '/etc/hosts:  %sесть блокирующие записи YouTube%s\n' "$C_RED" "$C_RESET"
+	else
+		printf '/etc/hosts:  %sблокирующих записей нет%s\n' "$C_GREEN" "$C_RESET"
+	fi
+
+	dns_line=""
+	for d in www.youtube.com googlevideo.com; do
+		if resolve_ok "$d"; then
+			dns_line="$dns_line$d:OK "
+		else
+			dns_line="$dns_line$d:FAIL "
+		fi
+	done
+	printf 'DNS:         %s\n' "${dns_line% }"
+
+	if command -v curl >/dev/null 2>&1; then
+		code="$(http_code)"
+		if [[ "$code" == "200" || "$code" == "204" ]]; then
+			printf 'YouTube:     %sHTTP %s%s\n' "$C_GREEN" "$code" "$C_RESET"
+		else
+			printf 'YouTube:     %sHTTP %s%s\n' "$C_RED" "${code:-000}" "$C_RESET"
+		fi
+	else
+		printf 'YouTube:     %scurl не установлен%s\n' "$C_YELLOW" "$C_RESET"
+	fi
+
+	if [[ -n "$vpns" ]]; then
+		printf 'VPN:         %sобнаружен: %s%s\n' "$C_YELLOW" "$vpns" "$C_RESET"
+	else
+		printf 'VPN:         %sне обнаружен%s\n' "$C_GREEN" "$C_RESET"
+	fi
+
+	return "$rc"
+}
+
+cmd_start() {
+	if systemctl start "$SERVICE" && service_active; then
+		ok "Служба $SERVICE запущена"
+	else
+		fail "Не удалось запустить службу $SERVICE"
+		exit 1
+	fi
+}
+
+cmd_stop() {
+	if systemctl stop "$SERVICE" && ! service_active; then
+		ok "Служба $SERVICE остановлена"
+	else
+		fail "Не удалось остановить службу $SERVICE"
+		exit 1
+	fi
+}
+
+cmd_restart() {
+	if systemctl restart "$SERVICE" && service_active; then
+		ok "Служба $SERVICE перезапущена"
+	else
+		fail "Не удалось перезапустить службу $SERVICE"
+		exit 1
+	fi
+}
+
+cmd_enable() {
+	if systemctl enable "$SERVICE" >/dev/null 2>&1 && service_enabled; then
+		ok "Автозапуск zapret включён"
+	else
+		fail "Не удалось включить автозапуск"
+		exit 1
+	fi
+}
+
+cmd_disable() {
+	if systemctl disable "$SERVICE" >/dev/null 2>&1 && ! service_enabled; then
+		ok "Автозапуск zapret выключен"
+	else
+		fail "Не удалось выключить автозапуск"
+		exit 1
+	fi
+}
+
+cmd_logs() {
+	local follow=0 lines=100
+	while (($#)); do
+		case "$1" in
+			-f|--follow)
+				follow=1
+				;;
+			-n|--lines)
+				shift
+				[[ $# -gt 0 ]] || die "Не указано число строк для -n"
+				lines="$1"
+				;;
+			*)
+				die "Неизвестный параметр: $1"
+				;;
+		esac
+		shift
+	done
+
+	[[ "$lines" =~ ^[0-9]+$ ]] || die "Число строк должно быть числом"
+
+	if ((follow)); then
+		journalctl -u "$SERVICE" -n "$lines" -f --no-pager
+	else
+		journalctl -u "$SERVICE" -n "$lines" --no-pager
+	fi
+}
+
+cmd_test() {
+	local rc=0 code
+
+	if service_active; then
+		ok "Служба $SERVICE активна"
+	else
+		fail "Служба $SERVICE не активна"
+		rc=1
+	fi
+
+	for d in www.youtube.com googlevideo.com; do
+		if resolve_ok "$d"; then
+			ok "DNS $d резолвится"
+		else
+			fail "DNS $d не резолвится"
+			rc=1
+		fi
+	done
+
+	if command -v curl >/dev/null 2>&1; then
+		code="$(http_code)"
+		if [[ "$code" == "200" || "$code" == "204" ]]; then
+			ok "YouTube: HTTP $code"
+		else
+			fail "YouTube: HTTP ${code:-000}"
+			rc=1
+		fi
+	else
+		skip "curl не установлен"
+	fi
+
+	return "$rc"
+}
+
+doctor_fix() {
+	if [[ ! -d "$ZAPRET_DIR" ]]; then
+		fail "zapret не установлен: нет $ZAPRET_DIR"
+		return 1
+	fi
+
+	if hosts_blocking; then
+		cp -a "$HOSTS_FILE" "/etc/hosts.bak-zapret-$(date +%Y%m%d-%H%M%S)" || return 1
+		sed -i -E '/^[[:space:]]*0\.0\.0\.0[[:space:]]+[^#]*(googlevideo\.com|youtube\.com|youtu\.be|ytimg\.com)/d' "$HOSTS_FILE" || return 1
+		ok "Удалены блокирующие записи YouTube из /etc/hosts (создан бэкап)"
+		if systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+			systemctl restart systemd-resolved >/dev/null 2>&1 || true
+		fi
+	fi
+
+	if ! service_enabled; then
+		systemctl enable "$SERVICE" >/dev/null 2>&1 || true
+	fi
+
+	if service_active; then
+		systemctl restart "$SERVICE" >/dev/null 2>&1 || true
+	else
+		systemctl start "$SERVICE" >/dev/null 2>&1 || true
+	fi
+
+	command -v resolvectl >/dev/null 2>&1 && resolvectl flush-caches >/dev/null 2>&1 || true
+}
+
+cmd_doctor() {
+	local fix=0 fails=0 warns=0 pids vpns conflicts code
+	local service_state
+
+	while (($#)); do
+		case "$1" in
+			--fix)
+				fix=1
+				;;
+			*)
+				die "Неизвестный параметр: $1"
+				;;
+		esac
+		shift
+	done
+
+	if ((fix)); then
+		doctor_fix || true
+	fi
+
+	printf '== Проверка zapret ==\n'
+
+	service_state="$(systemctl is-active "$SERVICE" 2>/dev/null || true)"
+	if [[ "$service_state" == "active" ]]; then
+		ok "Служба $SERVICE активна"
+	else
+		fail "Служба $SERVICE: ${service_state:-unknown}"
+		fails=$((fails + 1))
+	fi
+
+	if service_enabled; then
+		ok "Автозапуск включён"
+	else
+		warn "Автозапуск выключен"
+		warns=$((warns + 1))
+	fi
+
+	pids="$(nfqws_pids | tr '\n' ' ' | sed 's/ $//')"
+	if [[ -n "$pids" ]]; then
+		ok "Процесс nfqws работает (pid: $pids)"
+	else
+		fail "Процесс nfqws не найден"
+		fails=$((fails + 1))
+	fi
+
+	if ! command -v nft >/dev/null 2>&1; then
+		skip "nft не установлен"
+	elif [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+		skip "Проверка nftables требует root"
+	else
+		if nft_table_present; then
+			ok "Таблица inet zapret есть"
+		else
+			fail "Таблицы inet zapret нет"
+			fails=$((fails + 1))
+		fi
+		if nft_table_stale; then
+			warn "Найдена старая таблица inet zapret2"
+			warns=$((warns + 1))
+		else
+			ok "Старых таблиц zapret2 нет"
+		fi
+	fi
+
+	if hosts_blocking; then
+		fail "В /etc/hosts есть блокирующие записи 0.0.0.0"
+		fails=$((fails + 1))
+	else
+		ok "Блокирующих записей в /etc/hosts нет"
+	fi
+
+	for d in www.youtube.com googlevideo.com; do
+		if resolve_ok "$d"; then
+			ok "DNS $d резолвится"
+		else
+			fail "DNS $d не резолвится"
+			fails=$((fails + 1))
+		fi
+	done
+
+	if [[ -f "$HOSTLIST_USER" ]] && grep -qx 'youtube.com' "$HOSTLIST_USER" 2>/dev/null; then
+		ok "youtube.com есть в списке доменов"
+	else
+		fail "youtube.com отсутствует в $HOSTLIST_USER"
+		fails=$((fails + 1))
+	fi
+
+	if [[ -f "$HOSTLIST_GV" ]] && grep -qx 'googlevideo.com' "$HOSTLIST_GV" 2>/dev/null; then
+		ok "googlevideo.com есть в списке доменов"
+	else
+		fail "googlevideo.com отсутствует в $HOSTLIST_GV"
+		fails=$((fails + 1))
+	fi
+
+	if grep -q 'zapret-hosts-googlevideo.txt' "$CONFIG_FILE" 2>/dev/null; then
+		ok "Отдельное правило для googlevideo подключено"
+	else
+		fail "В $CONFIG_FILE нет правила для googlevideo"
+		fails=$((fails + 1))
+	fi
+
+	vpns="$(vpn_interfaces | tr '\n' ' ' | sed 's/ $//')"
+	if [[ -n "$vpns" ]]; then
+		warn "Обнаружен VPN-интерфейс: $vpns"
+		warns=$((warns + 1))
+	else
+		ok "VPN-интерфейсы не обнаружены"
+	fi
+
+	conflicts="$(conflict_processes | tr '\n' ' ' | sed 's/ $//')"
+	if [[ -n "$conflicts" ]]; then
+		warn "Запущены другие DPI-обходчики: $conflicts"
+		warns=$((warns + 1))
+	else
+		ok "Конфликтующих процессов нет"
+	fi
+
+	if command -v curl >/dev/null 2>&1; then
+		code="$(http_code)"
+		if [[ "$code" == "200" || "$code" == "204" ]]; then
+			ok "YouTube: HTTP $code"
+		else
+			fail "YouTube: HTTP ${code:-000}"
+			fails=$((fails + 1))
+		fi
+	else
+		skip "curl не установлен"
+	fi
+
+	echo
+	if ((fails > 0)); then
+		printf 'Итог: ошибок %d, предупреждений %d\n' "$fails" "$warns"
+		return 1
+	elif ((warns > 0)); then
+		printf 'Итог: всё работает, предупреждений %d\n' "$warns"
+		return 0
+	else
+		printf 'Итог: всё в порядке\n'
+		return 0
+	fi
+}
+
+cmd_version() {
+	printf 'zapret-ctl %s\n' "$(version_value)"
+}
+
+main() {
+	local cmd="${1:-help}"
+	shift || true
+
+	case "$cmd" in
+		start|stop|restart|enable|disable)
+			require_root "$cmd"
+			;;
+		doctor)
+			if [[ " $* " == *" --fix "* ]]; then
+				require_root "doctor --fix"
+			fi
+			;;
+	esac
+
+	case "$cmd" in
+		status)
+			cmd_status
+			;;
+		start)
+			cmd_start
+			;;
+		stop)
+			cmd_stop
+			;;
+		restart)
+			cmd_restart
+			;;
+		enable)
+			cmd_enable
+			;;
+		disable)
+			cmd_disable
+			;;
+		logs)
+			cmd_logs "$@"
+			;;
+		test)
+			cmd_test
+			;;
+		doctor)
+			cmd_doctor "$@"
+			;;
+		version)
+			cmd_version
+			;;
+		help|-h|--help)
+			usage
+			;;
+		*)
+			printf 'Неизвестная команда: %s\n' "$cmd" >&2
+			usage >&2
+			exit 2
+			;;
+	esac
+}
+
+main "$@"

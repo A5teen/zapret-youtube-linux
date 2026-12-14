@@ -11,6 +11,6 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check bash scripts
         run: |
-          for f in install.sh uninstall.sh setup-dns.sh diagnose.sh; do
+          for f in install.sh uninstall.sh setup-dns.sh diagnose.sh zapret-ctl; do
             bash -n "$f"
           done

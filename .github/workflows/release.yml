@@ -20,7 +20,11 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           title="zapret-youtube-linux ${tag#v}"
-          asset="dist/zapret-youtube-linux-x86_64-20261214-r2.tar.gz"
+          asset="$(find dist -maxdepth 1 -type f -name '*.tar.gz' -print -quit)"
+          if [[ -z "${asset}" ]]; then
+            echo "No release archive found in dist/" >&2
+            exit 1
+          fi
           if gh release view "$tag" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "$tag" "$asset" --repo "${GITHUB_REPOSITORY}" --clobber
           else

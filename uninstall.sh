@@ -29,6 +29,8 @@ systemctl daemon-reload
 nft delete table inet zapret >/dev/null 2>&1 || true
 
 rm -rf /opt/zapret
+rm -f /usr/local/bin/zapret-ctl
+rm -rf /usr/local/lib/zapret-youtube
 
 echo
 echo "zapret удалён."

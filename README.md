@@ -23,6 +23,7 @@
 - проверяет зависимости и при необходимости ставит их через `dnf`, `apt` или `pacman`;
 - сохраняет существующий `/opt/zapret` в `/opt/zapret.bak-*`;
 - копирует zapret в `/opt/zapret` и устанавливает `zapret.service`;
+- устанавливает CLI `zapret-ctl` и файл версии;
 - удаляет из `/etc/hosts` строки `0.0.0.0` для YouTube/googlevideo (с бэкапом);
 - включает и запускает службу;
 - проверяет доступность `https://www.youtube.com/`.
@@ -48,6 +49,25 @@ sudo ./install.sh
 
 После установки выключите VPN и перезапустите браузер.
 
+## CLI
+
+После установки доступна команда `zapret-ctl`.
+
+```bash
+zapret-ctl status
+zapret-ctl start | stop | restart
+zapret-ctl enable | disable
+zapret-ctl logs [-f] [-n 100]
+zapret-ctl test
+zapret-ctl doctor
+sudo zapret-ctl doctor --fix
+zapret-ctl version
+```
+
+`zapret-ctl status` показывает службу, `nfqws`, nftables, `/etc/hosts`, DNS, YouTube и VPN.
+
+`zapret-ctl doctor` проверяет конфигурацию. `--fix` удаляет блокирующие записи из `/etc/hosts` с резервной копией, перезапускает `systemd-resolved` и службу. Без `--fix` диагностика ничего не меняет. Изменяющие команды требуют root.
+
 ## Управление
 
 Служба добавлена в автозапуск и стартует сама при загрузке.
@@ -69,7 +89,7 @@ cd zapret-youtube-linux
 sudo ./uninstall.sh
 ```
 
-Скрипт остановит и отключит службу, удалит `/opt/zapret`, службу systemd и правила nftables. Бэкапы `/etc/hosts.bak-zapret-*` и `/opt/zapret.bak-*` остаются.
+Скрипт остановит и отключит службу, удалит `/opt/zapret`, службу systemd, `zapret-ctl`, правила nftables и файл версии. Бэкапы `/etc/hosts.bak-zapret-*` и `/opt/zapret.bak-*` остаются.
 
 Если включали DNS-over-TLS:
 
@@ -120,8 +140,11 @@ sudo systemctl restart zapret
 ## Диагностика
 
 ```bash
-sudo ./diagnose.sh
+zapret-ctl doctor
+sudo zapret-ctl doctor --fix
 ```
+
+`./diagnose.sh` оставлен как обёртка над `zapret-ctl doctor`.
 
 Или вручную:
 
@@ -135,13 +158,16 @@ grep -Ei 'googlevideo|youtube|ytimg' /etc/hosts
 
 ```text
 .
+├── zapret-ctl                 # CLI: status, start/stop, doctor, test, logs
 ├── install.sh                 # установка
 ├── uninstall.sh               # удаление
 ├── setup-dns.sh               # опциональный DNS-over-TLS
-├── diagnose.sh                # диагностика
+├── diagnose.sh                # обёртка над zapret-ctl doctor
 ├── files/
 │   ├── zapret/                # zapret + готовый конфиг
 │   └── zapret.service         # systemd-служба
+├── dist/                      # архив для GitHub Releases
+├── .github/workflows/         # CI и Release
 ├── LICENSE
 ├── NOTICE
 └── README.md

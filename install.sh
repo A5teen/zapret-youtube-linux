@@ -15,6 +15,8 @@ fail() { printf '[zapret] ОШИБКА: %s\n' "$*" >&2; exit 1; }
 command -v systemctl >/dev/null 2>&1 || fail "systemd не найден. Пакет рассчитан на Linux с systemd."
 [[ -d "$SRC_DIR" ]] || fail "Не найдена папка files/zapret."
 [[ -f "$UNIT_FILE" ]] || fail "Не найден files/zapret.service."
+[[ -f "$SCRIPT_DIR/zapret-ctl" ]] || fail "Не найден zapret-ctl."
+[[ -f "$SCRIPT_DIR/VERSION.txt" ]] || fail "Не найден VERSION.txt."
 
 install_deps() {
 	if command -v dnf >/dev/null 2>&1; then
@@ -72,6 +74,11 @@ info "Устанавливаю systemd-службу..."
 install -d -m 0755 /usr/lib/systemd/system
 install -m 0644 "$UNIT_FILE" "$UNIT_TARGET"
 
+info "Устанавливаю zapret-ctl..."
+install -d -m 0755 /usr/local/bin /usr/local/lib/zapret-youtube
+install -m 0755 "$SCRIPT_DIR/zapret-ctl" /usr/local/bin/zapret-ctl
+install -m 0644 "$SCRIPT_DIR/VERSION.txt" /usr/local/lib/zapret-youtube/VERSION
+
 HOSTS=/etc/hosts
 if grep -qE '^[[:space:]]*0\.0\.0\.0[[:space:]]+[^#]*(googlevideo\.com|youtube\.com|youtu\.be|ytimg\.com)' "$HOSTS"; then
 	cp -a "$HOSTS" "/etc/hosts.bak-zapret-$(date +%Y%m%d-%H%M%S)"
@@ -99,10 +106,12 @@ fi
 cat <<'EOF'
 
 Готово.
-  Статус:      systemctl status zapret
-  Остановить:  sudo systemctl stop zapret
-  Запустить:   sudo systemctl start zapret
+  Статус:      zapret-ctl status
+  Диагностика: sudo zapret-ctl doctor
+  Остановить:  sudo zapret-ctl stop
+  Запустить:   sudo zapret-ctl start
   Удалить:     sudo ./uninstall.sh
 
+Также работают обычные команды systemctl.
 VPN должен быть выключен. После установки перезапустите браузер.
 EOF

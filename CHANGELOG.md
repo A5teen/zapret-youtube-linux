@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-14-r3
+
+- Добавлен CLI `zapret-ctl`: `status`, `start`, `stop`, `restart`, `enable`, `disable`, `logs`, `test`, `doctor`, `doctor --fix`, `version`.
+- `install.sh` устанавливает `zapret-ctl` в `/usr/local/bin` и файл версии в `/usr/local/lib/zapret-youtube/`.
+- `uninstall.sh` удаляет CLI и файл версии.
+- `diagnose.sh` стал обёрткой над `zapret-ctl doctor`.
+
 ## 2026-12-14
 
 - Первый публичный релиз.
