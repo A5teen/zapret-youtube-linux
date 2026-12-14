@@ -82,7 +82,7 @@ resolve_ok() {
 }
 
 vpn_interfaces() {
-	ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | grep -E '^(tun|tap|wg|tailscale|utun|ppp)' || true
+	ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | grep -E '^(tun|tap|wg|tailscale|utun|ppp|happ|xray|sing-box|singbox|clash|mihomo|vpn)' || true
 }
 
 conflict_processes() {

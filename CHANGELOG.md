@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `zapret-ctl`: определяет VPN-интерфейсы Happ/xray, sing-box, Clash/Mihomo и другие `*vpn*`.
+
 ## 2026-12-14-r3
 
 - Добавлен CLI `zapret-ctl`: `status`, `start`, `stop`, `restart`, `enable`, `disable`, `logs`, `test`, `doctor`, `doctor --fix`, `version`.
