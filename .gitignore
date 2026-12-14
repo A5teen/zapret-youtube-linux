@@ -5,3 +5,6 @@
 *.zip
 .DS_Store
 __pycache__/
+
+# release asset
+!dist/*.tar.gz
